@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <header>
+    <strong>Claude</strong>
+    <span class="spacer"></span>
+    <button id="newchat" title="New chat">＋</button>
+    <button id="settings" title="Settings">⚙</button>
+  </header>
+  <main id="log"></main>
+  <footer>
+    <textarea id="input" rows="2" placeholder="Ask Claude to do something on this page…"></textarea>
+    <div class="row">
+      <span id="status"></span>
+      <button id="stop" hidden>Stop</button>
+      <button id="send">Send</button>
+    </div>
+  </footer>
+  <script src="sidebar.js"></script>
+</body>
+</html>
