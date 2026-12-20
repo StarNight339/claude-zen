@@ -6,6 +6,10 @@
   const refMap = new Map(); // id -> WeakRef(element)
   const idMap = new WeakMap(); // element -> id
   let counter = 0;
+  // Refs look like e5.k3f9 (top frame) or e5.k3f9.f12 (iframe). The middle part is unique to this
+  // document, so a ref from an earlier page can never resolve to an element of the current one.
+  const DOC = Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+  let frameSuffix = '';
 
   const INTERACTIVE_SEL = [
     'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary',
@@ -32,11 +36,54 @@
   }
 
   function getEl(ref) {
-    const el = refMap.get(ref)?.deref();
+    const [id, doc] = String(ref).split('.');
+    const el = doc === DOC ? refMap.get(id)?.deref() : null;
     if (!el || !el.isConnected) {
-      throw new Error(`Element ${ref} no longer exists. Call read_page again to get fresh refs.`);
+      throw new Error(`Element ${ref} no longer exists (the page changed). Call read_page again to get fresh refs.`);
     }
     return el;
+  }
+
+  const shadowOf = (el) => el.openOrClosedShadowRoot ?? el.shadowRoot;
+
+  function* walk(root) {
+    for (const el of root.children || []) {
+      if (SKIP.has(el.tagName.toLowerCase())) continue;
+      yield el;
+      const sr = shadowOf(el);
+      if (sr) yield* walk(sr);
+      yield* walk(el);
+    }
+  }
+
+  function elementAt(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el) {
+      const inner = shadowOf(el)?.elementFromPoint?.(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    if (!el) throw new Error('No element at those coordinates.');
+    if (/^I?FRAME$/.test(el.tagName)) throw new Error('That point is inside an iframe. Use a ref from read_page instead of coordinates.');
+    return el;
+  }
+
+  // Fields the agent must never fill in and whose values it must never see.
+  const SECRET_AUTOCOMPLETE = /^(current-password|new-password|one-time-code|cc-.+)$/;
+  const SECRET_WORDS = /pass ?(word|code|phrase)|\bpasswd\b|\b(otp|totp|2fa|mfa|cvv|cvc|csc|pin)\b|one time (code|password)|verification code|security code|(credit|debit|card) ?(card )?(number|no)\b|รหัสผ่าน|รหัสยืนยัน|เลขบัตร|หมายเลขบัตร/i;
+  function isSecret(el) {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') return false;
+    if (el.type === 'password') return true;
+    if (['submit', 'button', 'reset', 'checkbox', 'radio', 'search'].includes(el.type)) return false;
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+    if (ac.some((t) => SECRET_AUTOCOMPLETE.test(t))) return true;
+    const words = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), ...[...(el.labels || [])].map((l) => l.textContent)]
+      .filter(Boolean).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_\s]+/g, ' ');
+    return SECRET_WORDS.test(words);
+  }
+  function refuseSecret(el) {
+    if (isSecret(el)) throw new Error('This looks like a password, one-time code or payment field. The extension never fills these in; ask the user to do it.');
   }
 
   function nameOf(el) {
@@ -82,7 +129,8 @@
   }
 
   function describe(el) {
-    const id = refFor(el);
+    const id = `${refFor(el)}.${DOC}${frameSuffix}`;
+    const secret = isSecret(el);
     const role = roleOf(el);
     const name = trunc(nameOf(el), 100);
     let s = `${role}${name ? ` "${name}"` : ''} [ref=${id}]`;
@@ -91,10 +139,11 @@
     if (tag === 'input') {
       s += ` type=${el.type}`;
       if (el.type === 'checkbox' || el.type === 'radio') s += el.checked ? ' checked' : '';
-      else if (el.type !== 'password' && el.value && !['submit', 'button', 'reset'].includes(el.type)) s += ` value="${trunc(el.value, 80)}"`;
+      else if (secret) s += ' [secret field: the user must fill this in]';
+      else if (el.value && !['submit', 'button', 'reset'].includes(el.type)) s += ` value="${trunc(el.value, 80)}"`;
     }
-    if (tag === 'textarea' && el.value) s += ` value="${trunc(el.value, 80)}"`;
-    if (tag === 'select') {
+    if (tag === 'textarea' && el.value && !secret) s += ` value="${trunc(el.value, 80)}"`;
+    if (tag === 'select' && !secret) {
       const opts = [...el.options].slice(0, 15).map((o) => (o.selected ? '*' : '') + trunc(clean(o.text), 40) + (o.value !== o.text ? `=${trunc(o.value, 30)}` : ''));
       s += ` options=[${opts.join(' | ')}${el.options.length > 15 ? ' | …' : ''}]`;
     }
@@ -148,7 +197,8 @@
         push(depth, `<${tag}>`);
         nextDepth = depth + 1;
       }
-      if (el.shadowRoot) for (const c of el.shadowRoot.childNodes) visit(c, nextDepth);
+      const sr = shadowOf(el);
+      if (sr) for (const c of sr.childNodes) visit(c, nextDepth);
       for (const c of el.childNodes) visit(c, nextDepth);
     };
     visit(document.body || document.documentElement, 0);
@@ -157,7 +207,7 @@
       title: document.title,
       viewport: { width: vw, height: vh },
       scroll: { y: Math.round(scrollY), pageHeight: document.documentElement.scrollHeight },
-      tree: lines.join('\n') + (truncated ? '\n[output truncated — use viewportOnly, filter=interactive, or find]' : ''),
+      tree: lines.join('\n') + (truncated ? '\n[output truncated — use viewport_only, filter=interactive, or find]' : ''),
     };
   }
 
@@ -169,8 +219,9 @@
   function find(query) {
     const q = query.toLowerCase();
     const out = [];
-    const all = document.querySelectorAll(INTERACTIVE_SEL + ',h1,h2,h3,h4,h5,h6,label,p,li,td,th,span,div');
-    for (const el of all) {
+    const sel = INTERACTIVE_SEL + ',h1,h2,h3,h4,h5,h6,label,p,li,td,th,span,div';
+    for (const el of walk(document.documentElement)) {
+      if (!el.matches(sel)) continue;
       if (out.length >= 25) break;
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
@@ -180,25 +231,38 @@
       if (!el.matches(INTERACTIVE_SEL) && !own.toLowerCase().includes(q)) continue;
       out.push(describe(el));
     }
-    return out.length ? out.join('\n') : 'No matching elements.';
+    return out.join('\n');
   }
 
-  const mouse = (el, type, init) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, ...init }));
-
   function doClick(el, { x, y, double = false, right = false } = {}) {
+    if (el.disabled) throw new Error('That element is disabled.');
     const r = el.getBoundingClientRect();
-    const cx = x ?? r.left + r.width / 2;
-    const cy = y ?? r.top + r.height / 2;
-    const init = { clientX: cx, clientY: cy, button: right ? 2 : 0 };
-    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, ...init }));
-    mouse(el, 'mousedown', init);
-    if (el.focus) el.focus({ preventScroll: true });
-    el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, ...init }));
-    mouse(el, 'mouseup', init);
-    if (right) { mouse(el, 'contextmenu', init); return; }
-    const click = () => (typeof el.click === 'function' ? el.click() : mouse(el, 'click', init));
-    click();
-    if (double) { click(); mouse(el, 'dblclick', init); }
+    const at = { clientX: x ?? r.left + r.width / 2, clientY: y ?? r.top + r.height / 2 };
+    const button = right ? 2 : 0;
+    const base = { bubbles: true, cancelable: true, composed: true, view: window, ...at };
+    const fire = (type, init = {}) => {
+      const pointer = type.startsWith('pointer');
+      return el.dispatchEvent(pointer
+        ? new PointerEvent(type, { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...init })
+        : new MouseEvent(type, { ...base, ...init }));
+    };
+    fire('pointerover'); fire('mouseover'); fire('pointermove'); fire('mousemove');
+    const press = (detail) => {
+      const held = { button, buttons: right ? 2 : 1, detail };
+      fire('pointerdown', held);
+      if (fire('mousedown', held)) {
+        for (let n = el; n; n = n.parentElement) {
+          if (n.matches(INTERACTIVE_SEL)) { n.focus?.({ preventScroll: true }); break; }
+        }
+      }
+      fire('pointerup', { button, detail });
+      fire('mouseup', { button, detail });
+      if (right) fire('contextmenu', { button });
+      else if (typeof el.click === 'function') el.click();
+      else fire('click', { button, detail });
+    };
+    press(1);
+    if (double && !right) { press(2); fire('dblclick', { detail: 2 }); }
   }
 
   function setValue(el, value) {
@@ -207,47 +271,102 @@
     if (setter) setter.call(el, value); else el.value = value;
   }
 
-  function doType(el, text, { clear = true, submit = false } = {}) {
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Rich text editors differ in which input path they accept: try them in order, checking after each.
+  async function typeRich(el, text, clear) {
+    const sel = getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    if (!clear) range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const probe = clean(text).slice(0, 40);
+    const current = () => clean(el.innerText ?? el.textContent);
+    const before = current();
+    const accepted = async () => {
+      await sleep(120);
+      const now = current();
+      return probe ? now.includes(probe) && (now !== before || clear) : now !== before || !before;
+    };
+    if (text) document.execCommand('insertText', false, text);
+    else document.execCommand('delete', false);
+    if (await accepted()) return;
+    if (text && current() === before) {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: dt }));
+      if (await accepted()) return;
+    }
+    throw new Error('The editor did not accept the text as expected. Take a screenshot to see its current state.');
+  }
+
+  async function doType(el, text, { clear = true, submit = false } = {}) {
+    refuseSecret(el);
+    if (el.disabled || el.readOnly) throw new Error('That field is disabled or read-only.');
+    el.scrollIntoView?.({ block: 'center', inline: 'center' });
     el.focus();
     if (el.isContentEditable) {
-      if (clear) { document.execCommand('selectAll', false); document.execCommand('delete', false); }
-      document.execCommand('insertText', false, text);
-    } else if ('value' in el) {
+      await typeRich(el, text, clear);
+    } else if ((el.tagName === 'INPUT' && !NOT_TEXT.has(el.type)) || el.tagName === 'TEXTAREA') {
       const next = clear ? text : el.value + text;
+      const ev = { bubbles: true, composed: true, inputType: 'insertText', data: text };
+      if (!el.dispatchEvent(new InputEvent('beforeinput', { ...ev, cancelable: true }))) throw new Error('The page blocked this input.');
       setValue(el, next);
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new InputEvent('input', ev));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      if (el.value !== next) throw new Error(`The field now contains "${trunc(el.value, 80)}" instead of the requested text.`);
     } else {
       throw new Error('Element is not a text field.');
     }
     if (submit) pressKey('Enter', el);
   }
+  const NOT_TEXT = new Set(['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'range', 'color', 'hidden']);
+
+  const KEY_CODES = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, End: 35, Home: 36 };
+  const activeEl = () => {
+    let el = document.activeElement;
+    while (el && shadowOf(el)?.activeElement) el = shadowOf(el).activeElement;
+    return el || document.body;
+  };
 
   function pressKey(combo, target) {
-    const parts = combo.split('+');
-    const key = parts.pop();
+    const parts = combo === '+' ? ['+'] : combo.split('+');
+    let key = parts.pop();
+    if (key.toLowerCase() === 'space') key = ' ';
     const mods = parts.map((p) => p.toLowerCase());
-    const el = target || document.activeElement || document.body;
+    const el = target || activeEl();
+    const code = key === ' ' ? 'Space' : /^[a-z]$/i.test(key) ? 'Key' + key.toUpperCase() : /^\d$/.test(key) ? 'Digit' + key : key;
+    const keyCode = KEY_CODES[key] ?? (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
     const init = {
-      key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key,
-      bubbles: true, cancelable: true,
+      key, code, keyCode, which: keyCode,
+      bubbles: true, cancelable: true, composed: true,
       ctrlKey: mods.includes('ctrl') || mods.includes('control'),
       shiftKey: mods.includes('shift'), altKey: mods.includes('alt'),
       metaKey: mods.includes('meta') || mods.includes('cmd'),
     };
-    const down = new KeyboardEvent('keydown', init);
-    el.dispatchEvent(down);
-    if (key === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', init));
-    el.dispatchEvent(new KeyboardEvent('keyup', init));
-    if (!down.defaultPrevented) {
+    let proceed = el.dispatchEvent(new KeyboardEvent('keydown', init));
+    if (proceed && (key === 'Enter' || key.length === 1)) proceed = el.dispatchEvent(new KeyboardEvent('keypress', init));
+    if (proceed) {
       if (key === 'Enter') {
         const form = el.form || el.closest?.('form');
-        if (form && el.tagName !== 'TEXTAREA') { try { form.requestSubmit(); } catch { form.submit(); } }
-        else if (el.tagName === 'BUTTON' || el.tagName === 'A') el.click();
-      } else if (key === 'Escape' && el.blur) el.blur();
-      else if (key === 'a' && init.ctrlKey && el.select) el.select();
+        if (el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'SUMMARY') el.click();
+        else if (form && el.tagName === 'INPUT') form.requestSubmit();
+      } else if (key === 'Escape') el.blur?.();
+      else if (key === 'a' && init.ctrlKey) el.select?.();
     }
+    el.dispatchEvent(new KeyboardEvent('keyup', init));
+  }
+
+  // Resolves once the DOM has been quiet for `quiet` ms, or after `max` ms.
+  function settle({ quiet = 400, max = 4000 } = {}) {
+    return new Promise((resolve) => {
+      const done = () => { mo.disconnect(); clearTimeout(t); clearTimeout(cap); resolve('settled'); };
+      const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(done, quiet); });
+      let t = setTimeout(done, quiet);
+      const cap = setTimeout(done, max);
+      mo.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+    });
   }
 
   function doScroll({ direction = 'down', amount = 600, ref } = {}) {
@@ -267,27 +386,28 @@
     page_text: () => pageText(),
     find: (m) => find(m.query),
     viewport: () => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, url: location.href, title: document.title }),
-    describe: (m) => {
-      if (m.ref) return describe(getEl(m.ref));
-      const el = document.elementFromPoint(m.x, m.y);
-      return el ? describe(el) : 'nothing';
+    settle: (m) => settle(m),
+    // Resolves what an action will hit. The returned ref + text are sent back with the action and re-checked.
+    target: (m) => {
+      const el = m.ref ? getEl(m.ref) : m.x != null ? elementAt(m.x, m.y) : activeEl();
+      return { ref: `${refFor(el)}.${DOC}${frameSuffix}`, text: describe(el) };
     },
     click: (m) => {
-      let el;
-      if (m.ref) { el = getEl(m.ref); el.scrollIntoView({ block: 'center', inline: 'center' }); doClick(el, m); }
-      else {
-        el = document.elementFromPoint(m.x, m.y);
-        if (!el) throw new Error('No element at those coordinates.');
-        doClick(el, m);
-      }
-      return `Clicked ${describe(el)}`;
+      const el = getEl(m.ref);
+      const label = describe(el);
+      if (m.x != null) {
+        if (elementAt(m.x, m.y) !== el) throw new Error('The page moved and a different element is at those coordinates now. Take a new screenshot.');
+      } else el.scrollIntoView?.({ block: 'center', inline: 'center' });
+      doClick(el, m);
+      return `Clicked ${label}`;
     },
-    type: (m) => { const el = getEl(m.ref); doType(el, m.text, m); return `Typed into ${describe(el)}`; },
-    key: (m) => { pressKey(m.key, m.ref ? getEl(m.ref) : null); return `Pressed ${m.key}`; },
+    type: async (m) => { const el = getEl(m.ref); await doType(el, m.text, m); return `Typed into ${describe(el)}`; },
+    key: (m) => { pressKey(m.key, getEl(m.ref)); return `Pressed ${m.key}`; },
     scroll: (m) => doScroll(m),
     select_option: (m) => {
       const el = getEl(m.ref);
       if (el.tagName !== 'SELECT') throw new Error('Element is not a <select>.');
+      refuseSecret(el);
       const v = String(m.value).toLowerCase();
       const opt = [...el.options].find((o) => o.value.toLowerCase() === v || clean(o.text).toLowerCase() === v)
         || [...el.options].find((o) => clean(o.text).toLowerCase().includes(v));
@@ -299,14 +419,23 @@
     },
   };
 
+  // Same key the sidebar uses for site permissions (see src/permissions.js).
+  const siteKey = () => (/^https?:$/.test(location.protocol) ? location.host : location.protocol);
+
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg || !msg.__claudeZen) return;
-    const h = handlers[msg.action];
-    if (!h) return Promise.resolve({ error: 'Unknown action ' + msg.action });
-    try {
-      return Promise.resolve(h(msg)).then((result) => ({ result })).catch((e) => ({ error: e.message }));
-    } catch (e) {
-      return Promise.resolve({ error: e.message });
-    }
+    frameSuffix = msg.frameId ? `.f${msg.frameId}` : '';
+    return (async () => {
+      const h = Object.hasOwn(handlers, msg.action) ? handlers[msg.action] : null;
+      if (!h) throw new Error('Unknown action ' + msg.action);
+      // The permission was decided for one site; refuse if the frame has navigated elsewhere since.
+      if (msg.expectSite && /^https?:$/.test(location.protocol) && siteKey() !== msg.expectSite) {
+        throw new Error('The page navigated to another site before the action ran. Read the page again.');
+      }
+      if (msg.expectText != null && describe(getEl(msg.ref)) !== msg.expectText) {
+        throw new Error('The element changed since it was checked. Read the page again.');
+      }
+      return h(msg);
+    })().then((result) => ({ result }), (e) => ({ error: e.message }));
   });
 })();

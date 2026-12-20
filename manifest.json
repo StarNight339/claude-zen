@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Claude for Zen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Let Claude browse and act on the web pages you are logged in to, from a sidebar. Like Claude in Chrome, for Zen / Firefox.",
   "browser_specific_settings": {
     "gecko": {
@@ -16,9 +16,9 @@
     }
   },
   "permissions": [
-    "activeTab",
     "tabs",
     "storage",
+    "webNavigation",
     "<all_urls>"
   ],
   "background": {
@@ -56,11 +56,14 @@
       "js": [
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
     }
   ],
   "icons": {
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
-  }
+  },
+  "content_security_policy": "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src https://api.anthropic.com"
 }
