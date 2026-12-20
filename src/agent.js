@@ -24,6 +24,7 @@ This conversation started on ${now.toISOString().slice(0, 10)}.${instructions ? 
 export const newConversation = (settings) => ({
   id: crypto.randomUUID(),
   title: '',
+  backend: settings.backend, // fixed per chat: the two store different histories
   createdAt: Date.now(),
   updatedAt: Date.now(),
   system: systemPrompt(settings),

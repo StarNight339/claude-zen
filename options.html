@@ -19,7 +19,11 @@
 </head>
 <body>
   <h2>Claude for Zen</h2>
-  <label for="apiKey">Anthropic API key</label>
+  <label for="backend">Run Claude with</label>
+  <select id="backend"><option value="code">Claude Code on this computer (your subscription)</option><option value="api">Anthropic API key (pay per use)</option></select>
+  <small>Claude Code must be installed and signed in, and its bridge installed with <code>npm run install-host</code>. Use counts toward your plan's limits. Applies to new chats.</small>
+
+  <label for="apiKey">Anthropic API key (only for API key mode)</label>
   <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
   <small>Stored in this browser profile's extension storage (unencrypted). Requests go directly to api.anthropic.com. Use a key with a spend limit.</small>
 

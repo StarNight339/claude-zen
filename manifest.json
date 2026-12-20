@@ -18,6 +18,7 @@
   "permissions": [
     "tabs",
     "storage",
+    "nativeMessaging",
     "webNavigation",
     "<all_urls>"
   ],

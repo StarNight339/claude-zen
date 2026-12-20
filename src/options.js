@@ -2,7 +2,7 @@ import { loadSites, saveSite, siteOf } from './permissions.js';
 import { DEFAULTS, getSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
-const TEXT = ['apiKey', 'model', 'effort', 'instructions'];
+const TEXT = ['backend', 'apiKey', 'model', 'effort', 'instructions'];
 const CHECKS = ['requireApproval', 'saveHistory'];
 
 function siteRow([site, rule]) {

@@ -9,7 +9,9 @@
     "test": "node --test",
     "lint": "web-ext lint --source-dir dist",
     "package": "npm run build && web-ext build --source-dir dist --artifacts-dir artifacts --overwrite-dest",
-    "sign": "npm run build && web-ext sign --source-dir dist --artifacts-dir artifacts --channel unlisted"
+    "sign": "npm run build && web-ext sign --source-dir dist --artifacts-dir artifacts --channel unlisted",
+    "install-host": "node native/install.mjs",
+    "uninstall-host": "node native/install.mjs --uninstall"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

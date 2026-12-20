@@ -1,6 +1,7 @@
 // Sidebar UI.
 import Anthropic from '@anthropic-ai/sdk';
 import { newConversation, prepare, runTask, userMessage } from './agent.js';
+import { runCodeTask } from './claude-code.js';
 import { clearChats, deleteChat, getChat, listChats, saveChat } from './history.js';
 import { createRenderer } from './markdown.js';
 import { loadSites, Permissions, saveSite } from './permissions.js';
@@ -54,7 +55,7 @@ function show(c) {
   $('#history').hidden = true;
   showUsage(c?.usage);
   if (!c) {
-    add('note', 'Claude can read and act on the current tab, using your logged-in sessions. Page contents are sent to the Anthropic API.');
+    add('note', 'Claude can read and act on the current tab, using your logged-in sessions. Page contents it reads are sent to Anthropic.');
     return;
   }
   for (const m of c.messages) {
@@ -113,7 +114,8 @@ async function start(text) {
   const active = () => task === me;
   try {
     const settings = await getSettings();
-    if (!settings.apiKey) {
+    const backend = convo ? convo.backend || 'api' : settings.backend;
+    if (backend === 'api' && !settings.apiKey) {
       $('#input').value = text;
       add('note', 'Set your Anthropic API key in Settings first.');
       browser.runtime.openOptionsPage();
@@ -123,7 +125,7 @@ async function start(text) {
     if (!tab) throw new Error('No active tab.');
     if (abort.signal.aborted) return;
 
-    const c = me.convo = convo ? prepare(convo) : newConversation(settings);
+    const c = me.convo = convo ? (backend === 'api' ? prepare(convo) : convo) : newConversation(settings);
     convo = c;
     c.title ||= text.slice(0, 80);
     c.messages.push(userMessage(text, tab));
@@ -134,8 +136,11 @@ async function start(text) {
       sites: await loadSites(), requireApproval: settings.requireApproval, startTab: tab.id, ask: asker(abort.signal), save: saveSite,
     });
     const keep = settings.saveHistory && !browser.extension.inIncognitoContext;
-    await runTask({
-      client: new Anthropic({ apiKey: settings.apiKey, dangerouslyAllowBrowser: true }),
+    const run = backend === 'api' ? runTask : runCodeTask;
+    await run({
+      ...(backend === 'api'
+        ? { client: new Anthropic({ apiKey: settings.apiKey, dangerouslyAllowBrowser: true }) }
+        : { connect: () => browser.runtime.connectNative('claude_zen') }),
       settings, convo: c, signal: abort.signal,
       exec: createExecutor({ api: browser, perms, startTab: tab.id, shrink, signal: abort.signal }),
       on: {

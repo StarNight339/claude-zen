@@ -1,4 +1,5 @@
 export const DEFAULTS = {
+  backend: 'code', // 'code' = Claude Code on this computer, 'api' = Anthropic API key
   apiKey: '',
   model: 'claude-sonnet-5-5',
   effort: '', // '' = the model's own default
