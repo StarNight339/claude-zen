@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Claude for Zen – Settings</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 14px system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; }
+    label { display: block; margin: 16px 0 4px; font-weight: 600; }
+    input[type=text], input[type=password], input[type=number], textarea { width: 100%; padding: 6px 8px; font: inherit; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    select { font: inherit; padding: 5px; }
+    td { padding: 3px 12px 3px 0; }
+    #addsite { display: flex; gap: 6px; margin-top: 8px; }
+    #addsite button { margin: 0; }
+    small { color: #888; display: block; margin-top: 4px; }
+    button { margin-top: 20px; padding: 6px 16px; font: inherit; }
+  </style>
+</head>
+<body>
+  <h2>Claude for Zen</h2>
+  <label for="backend">Run Claude with</label>
+  <select id="backend"><option value="code">Claude Code on this computer (your subscription)</option><option value="api">Anthropic API key (pay per use)</option></select>
+  <small>Claude Code must be installed and signed in, and its bridge installed with <code>npm run install-host</code>. Use counts toward your plan's limits. Applies to new chats.</small>
+
+  <label for="apiKey">Anthropic API key (only for API key mode)</label>
+  <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
+  <small>Stored in this browser profile's extension storage (unencrypted). Requests go directly to api.anthropic.com. Use a key with a spend limit.</small>
+
+  <label for="model">Model</label>
+  <input id="model" type="text" list="models">
+  <datalist id="models"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-haiku-5-5"><option value="claude-fable-5-2"></datalist>
+
+  <label for="effort">Effort</label>
+  <select id="effort"><option value="">Model default</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
+  <small>Lower is faster and cheaper; higher thinks more.</small>
+
+  <label for="maxSteps">Max steps per task</label>
+  <input id="maxSteps" type="number" min="1" max="200">
+
+  <label><input id="requireApproval" type="checkbox"> Ask before clicking, typing, or navigating</label>
+  <small>Recommended. Reduces the risk from prompt injection in web pages.</small>
+
+  <label><input id="saveHistory" type="checkbox"> Save chats on this computer</label>
+  <small>The last 30 chats are kept unencrypted in this browser profile, including page text and screenshots Claude saw. Nothing is saved in private windows. Turning this off keeps chats already saved; delete them from ☰ in the sidebar.</small>
+
+  <label for="instructions">Custom instructions (optional)</label>
+  <textarea id="instructions" rows="4"></textarea>
+
+  <button id="save">Save</button> <span id="msg"></span>
+
+  <h3>Site rules</h3>
+  <small>Sites without a rule ask first. Block also stops Claude from reading the site. Changes here apply immediately to the next message.</small>
+  <p id="nosites">No rules yet.</p>
+  <table><tbody id="sites"></tbody></table>
+  <form id="addsite">
+    <input id="site" type="text" placeholder="example.com" aria-label="Site" required>
+    <select id="rule" aria-label="Rule"><option value="deny">Block</option><option value="allow">Always allow</option></select>
+    <button>Add</button>
+  </form>
+  <script src="options.js"></script>
+</body>
+</html>
