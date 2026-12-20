@@ -122,7 +122,7 @@ async function start(text) {
       return;
     }
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (!tab) throw new Error('No active tab.');
+    if (!tab) throw new Error('Open a web page first. Zen’s empty new tab is not visible to extensions.');
     if (abort.signal.aborted) return;
 
     const c = me.convo = convo ? (backend === 'api' ? prepare(convo) : convo) : newConversation(settings);

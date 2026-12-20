@@ -141,7 +141,7 @@ export function createExecutor({ api, perms, startTab, shrink, signal, sleep = (
       point.x = input.x / scale;
       point.y = input.y / scale;
     }
-    const target = await send(tab.id, frameId, { action: 'target', ref: input.ref, ...point, expectSite: site });
+    const target = await send(tab.id, frameId, { action: 'target', fill: name === 'type' || name === 'select_option', ref: input.ref, ...point, expectSite: site });
     const detail = name === 'type' ? ` ← "${input.text}"${input.submit ? ' then press Enter' : ''}`
       : name === 'key' ? ` ← ${input.key}` : name === 'select_option' ? ` ← "${input.value}"`
       : input.right ? ' (right click)' : input.double ? ' (double click)' : '';

@@ -41,6 +41,7 @@ test('secret fields are never filled or revealed', async () => {
     const { w, send, refs } = load(`<input ${f} value="s3cret">`);
     const [ref] = await refs();
     assert.match((await send('type', { ref, text: 'x' })).error, /never fills/, f);
+    assert.match((await send('target', { ref, fill: true })).error, /never fills/, f);
     assert.equal(w.document.querySelector('input').value, 's3cret');
     assert.doesNotMatch((await send('read_page')).result.tree, /s3cret/, f);
   }

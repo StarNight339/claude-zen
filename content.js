@@ -390,6 +390,7 @@
     // Resolves what an action will hit. The returned ref + text are sent back with the action and re-checked.
     target: (m) => {
       const el = m.ref ? getEl(m.ref) : m.x != null ? elementAt(m.x, m.y) : activeEl();
+      if (m.fill) refuseSecret(el); // before the user is asked to approve it
       return { ref: `${refFor(el)}.${DOC}${frameSuffix}`, text: describe(el) };
     },
     click: (m) => {
